@@ -1,0 +1,37 @@
+= Here i will retrieve already stored timeseries data particular to arguments defined on object defined using BGP_PrefixPredictor_prophet class.and invoke the related methods on this class to get the predicted future values.
+
+Predicted values will be appended on CSV file.
+
+from bgp_monitoring.bgp_predict.jnx_prophet import BGP_PrefixPredictor_prophet
+import pandas as pd
+import os
+
+# 🔹 Initialize Predictor
+predictor = BGP_PrefixPredictor_prophet(
+    influx_url="http://localhost:8086",
+    influx_token="ZqWUabsv7KxKEkr_6l9GCJZnmPgGexh-KtXJoaG5PFTzZzPrdzLI-e8FpoLne_BJaNQhkH5kwpPocLK_9NtL6w==",
+    influx_org="heart_internet",
+    influx_bucket="bgp_yang",
+    peer_address="XXXXX",
+    measurement="XXXX",
+    field="XXX",
+    time_range="XXX"
+)
+
+# 🔹 Fetch Data & Predict Next 120 Minutes
+df = predictor.fetch_data()
+future_results = predictor.predict(df, 120)
+
+# 🔹 Rename Columns for CSV Format
+future_results = future_results.rename(columns={'ds': 'time', 'yhat': 'predicted_value', 'yhat_lower': 'lower_bound', 'yhat_upper': 'upper_bound'})
+
+csv_file_path = "/home/dco/nms/nornir/scripts/bgp_predictions.csv"
+
+
+file_exists = os.path.isfile(csv_file_path) and os.path.getsize(csv_file_path) > 0
+
+future_results.to_csv(csv_file_path, mode="a", index=False, header=not file_exists)
+
+
+
+print(f"Predictions saved to {csv_file_path}")
