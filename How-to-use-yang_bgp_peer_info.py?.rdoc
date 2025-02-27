@@ -1,4 +1,4 @@
-= yang_bgp_peer_info.py module used to generate time series data on user defined time interval and feed it into timeseries DB
+= yang_bgp_peer_info.py module used to generate time series data on user defined time interval and feed it into timeseries influx database
 
 below code is used to get bgp state information using yang_bgp_peer_info.py for the hosts defined on nornir framework
 
