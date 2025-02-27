@@ -1,0 +1,90 @@
+= yang_bgp_peer_info.py module used to generate time series data on user defined time interval and feed it into timeseries DB(influx db is tightly coupled with this)
+
+below code is used to get bgp state information using yang_bgp_peer_info.py for the hosts defined on nornir framework
+
+from nornir import InitNornir
+from nornir_utils.plugins.functions import print_result
+from nornir.core.task import Task, Result
+from bgp_monitoring.yang_jnxbgp_peer_stateinfo.yang_bgp_peer_info import BGPDataFetcher
+from influxdb_client import InfluxDBClient, Point
+from influxdb_client.client.write_api import SYNCHRONOUS
+import json
+import time
+
+
+#this scrpt is run as a systemd service- check /etc/systemd/system/nornir_bgp_monitor.service
+
+# InfluxDB configuration
+INFLUXDB_URL = "http://localhost:8086"
+INFLUXDB_TOKEN = "ZqWUabsv7KxKEkr_6l9GCJZnmPgGexh-KtAJoaG5PFXXXI-e8FpoLne_BJaNQhkH5kwpPocLK_9NtL6w=="
+INFLUXDB_ORG = "XXXXX"
+INFLUXDB_BUCKET = "bgp_yang"
+POLLING_INTERVAL = 60
+
+def yang_bgp(task: Task) -> Result:
+    host = task.host
+    
+    # Initialize the BGPDataFetcher for each host
+    fetcher = BGPDataFetcher(
+        host=host.hostname,
+        username=host.username,
+        password=host.password,
+        polling_interval=POLLING_INTERVAL
+    )
+    
+    # Set up InfluxDB client
+    client = InfluxDBClient(url=INFLUXDB_URL, token=INFLUXDB_TOKEN, org=INFLUXDB_ORG)
+    write_api = client.write_api(write_options=SYNCHRONOUS)
+    
+    try:
+        # Fetch BGP data for the host
+        data_json = fetcher.fetch_bgp_data()
+        data = json.loads(data_json)
+
+        # Write fetched data to InfluxDB
+        for entry in data:
+            point = (
+                Point(entry["measurement"])
+                .tag("peer_address", entry["tags"]["peer_address"])
+                .tag("peer_as", entry["tags"]["peer_as"])
+                .tag("peer_description", entry["tags"]["peer_description"])
+            )
+
+            for field, value in entry["fields"].items():
+                point = point.field(field, value)
+
+            # Use the parsed timestamp or set InfluxDB to use the server time
+            point = point.time(entry["timestamp"])
+            write_api.write(bucket=INFLUXDB_BUCKET, record=point)
+
+        return Result(
+            host=task.host,
+            result=f"Data successfully written to InfluxDB for {host.name}"
+        )
+    except Exception as e:
+        return Result(
+            host=task.host,
+            failed=True,
+            exception=e
+        )
+    finally:
+        client.close()
+
+# Main function to initialize Nornir and run tasks continuously
+def main():
+    nr = InitNornir(config_file="/home/dco/nms/nornir/config.yaml")
+    filtered = nr.filter(role="dfz")
+    
+    try:
+        while True:
+            print(f"Running tasks for filtered hosts: {list(filtered.inventory.hosts.keys())}")
+            result = filtered.run(task=yang_bgp)
+            print_result(result)
+            
+            # Wait for the polling interval
+            time.sleep(POLLING_INTERVAL)
+    except KeyboardInterrupt:
+        print("Polling stopped.")
+
+if __name__ == "__main__":
+    main()
