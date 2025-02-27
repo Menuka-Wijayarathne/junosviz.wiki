@@ -1,0 +1,80 @@
+= recieve_messages.py is used to feed the bgp incremental message count within user defined time period to influx db
+
+here i will impose this script for the hosts in DFZ group of nornir framework.
+
+# main_script.py
+from nornir import InitNornir
+from nornir.core.filter import F
+import asyncio
+import requests
+import datetime
+from bgp_monitoring.bgp_jnxBgpM2PeerInTotalMessages.bgp_peer_InTotal_Messages import BgpPeerInMessagesMonitor
+
+# InfluxDB configuration
+INFLUXDB_URL = "http://localhost:8086"
+ORG = "heart_internet"
+BUCKET = "bgp"
+TOKEN = "ZqWUabsv7KxKEkr_6l9GCJZnmPgGexh-KtXJoaG5PFTzZzPrdzLI-e8FpoLne_BJaNQhkH5kwpPocLK_9NtL6w=="  # Replace with your actual token
+
+def send_to_influxdb(data):
+    headers = {
+        "Authorization": f"Token {TOKEN}",
+        "Content-Type": "text/plain"
+    }
+
+    # Prepare line protocol data with unique timestamp for each entry
+    lines = []
+    for hostname, records in data.items():
+        for record in records:
+            # Generate a unique timestamp for each record
+            timestamp = int(datetime.datetime.now().timestamp() * 1e9)
+            line = (
+                f"bgp_metrics,device_name={hostname},"
+                f"remote_peer_address={record['remote_peer_address']},remote_peer_as={record['remote_peer_as']} "
+                f"peer_state={record['peer_state']},in_message_count={record['in_message_count']},in_message_increment={record['increment']} {timestamp}"
+            )
+            lines.append(line)
+    # Send data to InfluxDB
+    try:
+        response = requests.post(
+            f"{INFLUXDB_URL}/api/v2/write?org={ORG}&bucket={BUCKET}&precision=ns",
+            headers=headers,
+            data="\n".join(lines)
+        )
+        if response.status_code != 204:
+            print("Failed to write data to InfluxDB:", response.text)
+        else:
+            print("Data successfully written to InfluxDB.")
+    except Exception as e:
+        print("Error sending data to InfluxDB:", e)
+
+async def monitor_device(agent_ip):
+    """Monitor a single device."""
+    monitor = BgpPeerInMessagesMonitor(
+        community='HeartInt_Ld5s2024$',
+        agent_ip=agent_ip,
+        interval=10
+    )
+
+    while True:
+        data = await monitor.poll_data()
+        if data:
+            send_to_influxdb(data)
+        await asyncio.sleep(monitor.interval)
+
+async def main():
+    """Retrieve hostnames from Nornir and run all monitors concurrently."""
+    nr = InitNornir(config_file="/home/dco/nms/nornir/config.yaml")
+    dfz_devices = nr.filter(F(data__role="dfz")).inventory.hosts  # Filter devices with role `dfz`
+
+    tasks = []
+    for hostname, device in dfz_devices.items():
+        agent_ip = device.hostname  # Use hostname (IP) dynamically from inventory
+        print(f"Starting monitoring for {hostname} (IP: {agent_ip})")  # Debugging output
+
+        tasks.append(asyncio.create_task(monitor_device(agent_ip)))  # Run monitoring for each device
+
+    await asyncio.gather(*tasks)  # Run all tasks concurrently
+
+if __name__ == "__main__":
+    asyncio.run(main())
